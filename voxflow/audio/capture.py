@@ -138,13 +138,15 @@ class WasapiLoopbackCapture:
 
             # Read ~32ms chunks at device rate via non-blocking callback (float32 preferred, fallback int16)
             chunk_frames = max(256, int(src_rate * 0.032))
+            raw_pending = np.empty(0, dtype=np.float32)
             pending = np.empty(0, dtype=np.float32)
             last_audio_ts = time.monotonic()
             use_float = True
+            exact_factor = src_rate // TARGET_SAMPLE_RATE if (src_rate % TARGET_SAMPLE_RATE == 0) else 0
 
             def _make_callback(fmt_is_float: bool):
                 def _cb(in_data, _frame_count, _time_info, _status):
-                    nonlocal pending, last_audio_ts
+                    nonlocal raw_pending, pending, last_audio_ts
                     if self._stop_event.is_set():
                         return (None, pyaudio.paComplete)
                     if not in_data:
@@ -162,7 +164,15 @@ class WasapiLoopbackCapture:
                     else:
                         mono = pcm
 
-                    mono_16k = _resample_to_16k(mono, src_rate)
+                    if exact_factor > 1:
+                        combined = np.concatenate([raw_pending, mono]) if raw_pending.size else mono
+                        n = (combined.size // exact_factor) * exact_factor
+                        raw_pending = combined[n:].copy() if n < combined.size else np.empty(0, dtype=np.float32)
+                        if n == 0:
+                            return (None, pyaudio.paContinue)
+                        mono_16k = combined[:n].reshape(-1, exact_factor).mean(axis=1).astype(np.float32)
+                    else:
+                        mono_16k = _resample_to_16k(mono, src_rate)
 
                     now = time.monotonic()
                     if self.on_level and (now - self._level_emit_ts) >= 0.05:

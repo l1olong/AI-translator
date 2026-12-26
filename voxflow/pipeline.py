@@ -18,7 +18,7 @@ from voxflow.config import AppConfig
 from voxflow.history import HistoryStore
 from voxflow.models import AppState, LatencyMetrics, TranslationItem
 from voxflow.netcheck import ConnectivityMonitor
-from voxflow.stt.base import STTProvider
+from voxflow.stt.base import STTProvider, STTResult
 from voxflow.stt.factory import create_stt_provider
 from voxflow.translate.base import TranslatorProvider
 from voxflow.translate.factory import create_translator
@@ -83,6 +83,7 @@ class TranslationPipeline:
         self._sapi_fallback = SapiTTSProvider()
 
         self._seg_queue: queue.Queue[SpeechSegment | None] = queue.Queue(maxsize=4)
+        self._tr_queue: queue.Queue[tuple[SpeechSegment, STTResult] | None] = queue.Queue(maxsize=3)
         self._tts_queue: queue.Queue[tuple[int, TranslationItem] | None] = queue.Queue(maxsize=3)
 
         self._threads: list[threading.Thread] = []
@@ -214,12 +215,14 @@ class TranslationPipeline:
 
             # Drain queues
             self._drain_queue(self._seg_queue)
+            self._drain_queue(self._tr_queue)
             self._drain_queue(self._tts_queue)
 
-            # Worker threads
+            # Worker threads (decoupled STT -> Translate -> TTS for overlapped low-latency streaming)
             self._threads = [
                 threading.Thread(target=self._vad_loop, name="VADWorker", daemon=True),
-                threading.Thread(target=self._stt_translate_loop, name="STTTranslateWorker", daemon=True),
+                threading.Thread(target=self._stt_loop, name="STTWorker", daemon=True),
+                threading.Thread(target=self._translate_loop, name="TranslateWorker", daemon=True),
                 threading.Thread(target=self._tts_loop, name="TTSWorker", daemon=True),
             ]
             for t in self._threads:
@@ -249,6 +252,10 @@ class TranslationPipeline:
             self._capture.stop()
         try:
             self._seg_queue.put_nowait(None)
+        except queue.Full:
+            pass
+        try:
+            self._tr_queue.put_nowait(None)
         except queue.Full:
             pass
         try:
@@ -325,7 +332,7 @@ class TranslationPipeline:
                 except queue.Full:
                     pass
 
-    def _stt_translate_loop(self) -> None:
+    def _stt_loop(self) -> None:
         while not self._stop_event.is_set():
             try:
                 seg = self._seg_queue.get(timeout=0.2)
@@ -333,7 +340,7 @@ class TranslationPipeline:
                 continue
             if seg is None or self._stop_event.is_set():
                 break
-            if not self._stt or not self._translator:
+            if not self._stt:
                 continue
 
             cfg = self.config
@@ -350,14 +357,19 @@ class TranslationPipeline:
                     self._emit_state(AppState.LISTENING, "Прослуховування…")
                 continue
 
-            # Auto language detection filter (skip audio already in Ukrainian / target lang)
+            # Strict source-language and target-language guard
             det_lang = (stt_res.language or "en").lower()
-            if cfg.auto_filter_target_lang and cfg.source_lang == "auto":
-                if det_lang == cfg.target_lang.lower() and stt_res.language_prob >= cfg.min_lang_prob:
-                    logger.debug("Skipping target-language audio (%s %.2f): %s", det_lang, stt_res.language_prob, stt_res.text)
-                    if not self._echo_guard_active:
-                        self._emit_state(AppState.LISTENING, "Прослуховування…")
-                    continue
+            src_cfg = (cfg.source_lang or "auto").strip().lower()
+            if src_cfg != "auto" and det_lang != src_cfg:
+                logger.debug("Skipping non-%s audio (%s %.2f): %s", src_cfg, det_lang, stt_res.language_prob, stt_res.text)
+                if not self._echo_guard_active:
+                    self._emit_state(AppState.LISTENING, "Прослуховування…")
+                continue
+            if cfg.auto_filter_target_lang and det_lang == cfg.target_lang.lower():
+                logger.debug("Skipping target-language audio (%s %.2f): %s", det_lang, stt_res.language_prob, stt_res.text)
+                if not self._echo_guard_active:
+                    self._emit_state(AppState.LISTENING, "Прослуховування…")
+                continue
 
             # Immediately push recognized original text to UI
             if self.cb.on_partial_source:
@@ -365,6 +377,32 @@ class TranslationPipeline:
                     self.cb.on_partial_source(stt_res.text, det_lang)
                 except Exception:
                     pass
+
+            # Hand off to dedicated translation thread so Whisper can start on next phrase immediately
+            if self._tr_queue.full():
+                try:
+                    self._tr_queue.get_nowait()
+                except queue.Empty:
+                    pass
+            try:
+                self._tr_queue.put_nowait((seg, stt_res))
+            except queue.Full:
+                pass
+
+    def _translate_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                entry = self._tr_queue.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if entry is None or self._stop_event.is_set():
+                break
+            if not self._translator:
+                continue
+
+            seg, stt_res = entry
+            cfg = self.config
+            det_lang = (stt_res.language or "en").lower()
 
             # Translate using configured AI provider
             try:

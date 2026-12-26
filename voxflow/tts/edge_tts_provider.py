@@ -98,7 +98,7 @@ class EdgeTTSProvider(TTSProvider):
     requires_internet = True
     label = "Edge Neural TTS"
 
-    def __init__(self, timeout_s: float = 12.0) -> None:
+    def __init__(self, timeout_s: float = 5.0) -> None:
         self.timeout_s = timeout_s
 
     async def _fetch_mp3(self, text: str, voice: str, rate_str: str, pitch_str: str) -> bytes:
@@ -179,7 +179,7 @@ class EdgeTTSProvider(TTSProvider):
                 if not data:
                     continue
                 buf.extend(data)
-                if len(buf) >= 2400:
+                if len(buf) >= 1200:
                     pcm = _decode_available(bytes(buf))
                     buf.clear()
                     if pcm.size > 0:

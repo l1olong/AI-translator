@@ -30,10 +30,13 @@ _HALLUCINATION_PATTERNS = (
     r"^\.+$",
     r"^you$",
     r"^bye[.!]*$",
+    r"^(um+|uh+|hmm+|hm+|ah+|oh+|mm+|er+)[.,!?]*$",
     r"^MBC\s+뉴스.*$",
     r"^ご視聴.*$",
 )
 _HALLUCINATION_RE = re.compile("|".join(f"(?:{p})" for p in _HALLUCINATION_PATTERNS), re.IGNORECASE)
+_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
 
 _CUDA_DLLS_CONFIGURED = False
 
@@ -200,20 +203,55 @@ class FasterWhisperSTT(STTProvider):
         assert self._model is not None
 
         t0 = time.monotonic()
-        lang_arg = None if (not source_lang or source_lang == "auto") else source_lang
+        requested_lang = (source_lang or "auto").strip().lower()
+        strict_lang = requested_lang if (requested_lang and requested_lang != "auto") else None
+
+        # Gentle gain normalization for quiet system audio (improves Whisper accuracy without boosting silence)
+        audio_in = audio_16k.astype(np.float32, copy=False)
+        if audio_in.size > 0:
+            peak = float(np.max(np.abs(audio_in)))
+            if 0.005 < peak < 0.25:
+                gain = min(8.0, 0.5 / peak)
+                audio_in = np.clip(audio_in * gain, -1.0, 1.0)
 
         try:
+            # Always run with language=None so Whisper detects the ACTUAL spoken language on the
+            # single encoder pass. Because `segments` is a lazy generator, we can inspect
+            # `info.language` BEFORE decoding a single token and immediately drop non-matching languages!
             segments, info = self._model.transcribe(
-                audio_16k,
-                language=lang_arg,
+                audio_in,
+                language=None,
                 beam_size=self.beam_size,
                 best_of=1,
                 temperature=0.0,
                 vad_filter=False,
                 condition_on_previous_text=False,
                 without_timestamps=True,
-                no_speech_threshold=0.65,
+                no_speech_threshold=0.60,
             )
+            det_lang = (getattr(info, "language", None) or requested_lang or "en").lower()
+            det_prob = float(getattr(info, "language_probability", 1.0) or 0.0)
+
+            # Strict language gate: when a specific source language is selected (e.g. "en"),
+            # NEVER transcribe if Whisper's detected language is different (even at low confidence,
+            # e.g. PL 0.31 / SK 0.35 / UK 0.38), or if confidence in the target language is too low.
+            if strict_lang and (det_lang != strict_lang or det_prob < 0.55):
+                latency_ms = (time.monotonic() - t0) * 1000.0
+                logger.debug(
+                    "Skipping non-%s speech (detected %s %.2f) in %.0fms",
+                    strict_lang,
+                    det_lang,
+                    det_prob,
+                    latency_ms,
+                )
+                return STTResult(
+                    text="",
+                    language=det_lang,
+                    language_prob=det_prob,
+                    duration_s=float(audio_16k.size) / 16000.0,
+                    latency_ms=latency_ms,
+                )
+
             texts: list[str] = []
             max_no_speech = 0.0
             for seg in segments:
@@ -237,9 +275,11 @@ class FasterWhisperSTT(STTProvider):
         full_text = " ".join(texts).strip()
         if is_hallucination(full_text, 0.0):
             full_text = ""
+        # Extra script sanity check for English-only mode: drop Cyrillic or non-Latin noise
+        if full_text and strict_lang == "en":
+            if _CYRILLIC_RE.search(full_text) or len(_LATIN_RE.findall(full_text)) < 2:
+                full_text = ""
 
-        det_lang = getattr(info, "language", lang_arg or "en") or "en"
-        det_prob = float(getattr(info, "language_probability", 1.0) or 0.0)
         duration_s = float(audio_16k.size) / 16000.0
         return STTResult(
             text=full_text,

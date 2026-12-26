@@ -36,30 +36,30 @@ class AppConfig:
     capture_device_name: str = ""  # empty = default Windows playback loopback
     playback_device_name: str = ""  # empty = default Windows output device
     echo_guard_enabled: bool = True
-    echo_guard_tail_ms: int = 320
+    echo_guard_tail_ms: int = 160
 
     # VAD & Smart Pause Segmentation
     vad_mode: str = "silero"  # "silero" | "energy"
     vad_threshold: float = 0.42
-    silence_end_ms: int = 580
-    min_speech_ms: int = 380
-    soft_max_ms: int = 4800
-    hard_max_ms: int = 7500
-    pre_roll_ms: int = 280
+    silence_end_ms: int = 280
+    min_speech_ms: int = 240
+    soft_max_ms: int = 1800
+    hard_max_ms: int = 2800
+    pre_roll_ms: int = 160
     energy_threshold: float = 0.012
 
     # Speech-to-Text
     stt_provider: str = "faster_whisper"  # "faster_whisper" | "openai_whisper"
-    whisper_model: str = "small"  # tiny | base | small | medium | large-v3-turbo
+    whisper_model: str = "base"  # tiny | base | small | medium | large-v3-turbo
     whisper_device: str = "auto"  # auto | cuda | cpu
     whisper_compute_type: str = "auto"  # auto | float16 | int8_float16 | int8
-    whisper_beam_size: int = 1  # 1 = fastest greedy (~2x lower latency)
+    whisper_beam_size: int = 1  # 1 = fastest greedy (~2x lower latency on GTX 1650/1660)
     cloud_stt_base_url: str = "https://api.groq.com/openai/v1"
     cloud_stt_model: str = "whisper-large-v3-turbo"
 
     # Translation
     translate_provider: str = "quick_web"  # gemini | openai | groq | ollama | argos | quick_web | custom
-    gemini_model: str = "gemini-2.5-flash-lite"
+    gemini_model: str = "gemini-3.5-flash-lite"
     openai_model: str = "gpt-4o-mini"
     groq_model: str = "llama-3.3-70b-versatile"
     ollama_base_url: str = "http://localhost:11434/v1"

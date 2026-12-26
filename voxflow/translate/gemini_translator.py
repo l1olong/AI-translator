@@ -15,13 +15,16 @@ class GeminiTranslator(TranslatorProvider):
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-2.5-flash-lite",
+        model: str = "gemini-3.5-flash-lite",
         context_turns: int = 5,
         style: str = "natural",
     ) -> None:
         super().__init__(context_turns=context_turns, style=style)
         self.api_key = api_key.strip()
-        self.model = model.strip() or "gemini-2.5-flash-lite"
+        raw_model = model.strip() or "gemini-3.5-flash-lite"
+        if raw_model == "gemini-2.5-flash-lite":
+            raw_model = "gemini-3.5-flash-lite"
+        self.model = raw_model
         self.label = f"Gemini ({self.model})"
         self._client = httpx.Client(timeout=12.0)
 
@@ -38,8 +41,8 @@ class GeminiTranslator(TranslatorProvider):
             "temperature": 0.2,
             "maxOutputTokens": 256,
         }
-        # Disable thinking tokens on 2.5 flash models for minimal voice-translation latency
-        if "2.5-flash" in self.model:
+        # Disable thinking tokens on flash models for minimal voice-translation latency
+        if "2.5-flash" in self.model or "3.5-flash" in self.model:
             gen_config["thinkingConfig"] = {"thinkingBudget": 0}
 
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"

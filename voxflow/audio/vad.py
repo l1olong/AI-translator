@@ -236,8 +236,8 @@ class SmartSpeechSegmenter:
             self._cancel()
             return None
 
-        # 2. Soft max: cut on a short micro-pause (>= 180 ms) to maintain 1–3 s latency
-        if self._total_ms >= self.soft_max_ms and self._silence_ms >= 180.0:
+        # 2. Soft max: cut on a short micro-pause (>= 120 ms) to maintain low real-time latency
+        if self._total_ms >= self.soft_max_ms and self._silence_ms >= 120.0:
             if self._speech_ms >= self.min_speech_ms:
                 return self._emit("soft_max")
             self._cancel()
