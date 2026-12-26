@@ -1,0 +1,26 @@
+# Python & virtual environment
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Build artifacts & PyInstaller output (too large for Git)
+build/
+dist/
+*.spec
+
+# Local runtime data, logs, and user config (never commit secrets!)
+*.log
+*.db
+config.json
+models/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

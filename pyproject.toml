@@ -1,0 +1,8 @@
+[project]
+name = "voxflow-ua"
+version = "1.0.0"
+description = "Autonomous real-time Windows system-audio AI translator (EN -> UK)"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

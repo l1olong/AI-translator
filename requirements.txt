@@ -1,0 +1,26 @@
+# Core UI
+PySide6>=6.7.0
+
+# Audio capture (Windows WASAPI loopback) & playback
+PyAudioWPatch>=0.2.12.6
+sounddevice>=0.4.7
+numpy>=1.26.0,<2.0.0
+
+# Speech-to-Text (local CUDA/CPU + ONNX Silero VAD)
+faster-whisper>=1.1.0
+av>=12.0.0
+onnxruntime>=1.18.0
+
+# Local offline translation (optional CTranslate2 EN->UK)
+argostranslate>=1.9.6
+
+# Natural AI TTS (online, zero-key) + offline Windows SAPI5 fallback
+edge-tts>=6.1.18
+pyttsx3>=2.90
+
+# HTTP / AI providers / Security
+httpx>=0.27.0
+keyring>=25.2.0
+
+# Build / Packaging
+pyinstaller>=6.10.0
